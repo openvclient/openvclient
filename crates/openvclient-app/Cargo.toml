@@ -50,7 +50,7 @@ egui_extras = "0.37"
 egui_tiles = "0.18"
 egui_material_icons = "0.9"
 keyring = "4"
-rfd = "0.17"
+rfd = "0.18"
 directories = "6"
 reqwest.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
