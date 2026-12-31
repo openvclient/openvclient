@@ -44,7 +44,10 @@ async fn live_sqlserver() {
 
     // SSMS layout: Databases / Security / Activity Monitor at the top.
     let top = s.children(None).await.unwrap();
-    assert_eq!(top.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), vec!["Databases", "Security", "Activity Monitor"]);
+    assert_eq!(
+        top.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(),
+        vec!["Databases", "Security", "Server Objects", "Management", "SQL Server Agent", "Replication", "Always On High Availability", "Activity Monitor"]
+    );
     let dbs = s.children(Some((ObjectKind::Folder(FolderKind::Databases), ObjPath::default()))).await.unwrap();
     assert!(dbs.iter().any(|d| d.label == "openvclient_test"));
     assert!(dbs.iter().any(|d| d.label == "System Databases") && !dbs.iter().any(|d| d.label == "master"));
@@ -52,13 +55,37 @@ async fn live_sqlserver() {
     assert!(sys.iter().any(|d| d.label == "master"));
     let base = ObjPath::db("openvclient_test").with_schema("app");
     let dbnode = s.children(Some((ObjectKind::Database, ObjPath::db("openvclient_test")))).await.unwrap();
-    assert_eq!(dbnode.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), vec!["Tables", "Views", "Programmability", "Schemas"]);
+    assert_eq!(dbnode.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), vec!["Tables", "Views", "Programmability", "Security", "Storage"]);
+    let dbsec = s.children(Some((ObjectKind::Folder(FolderKind::DbSecurity), ObjPath::db("openvclient_test")))).await.unwrap();
+    assert_eq!(dbsec.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), vec!["Users", "Database Roles", "Schemas"]);
+    let roles = s.children(Some((ObjectKind::Folder(FolderKind::DbRoles), ObjPath::db("openvclient_test")))).await.unwrap();
+    assert!(roles.iter().any(|n| n.label == "db_owner"));
+    let storage = s.children(Some((ObjectKind::Folder(FolderKind::Storage), ObjPath::db("openvclient_test")))).await.unwrap();
+    assert!(!storage.is_empty());
+    let sroles = s.children(Some((ObjectKind::Folder(FolderKind::ServerRoles), ObjPath::default()))).await.unwrap();
+    assert!(sroles.iter().any(|n| n.label == "sysadmin" && n.expandable));
+    for f in [FolderKind::Security, FolderKind::ServerObjects, FolderKind::Management, FolderKind::Agent] {
+        assert!(!s.children(Some((ObjectKind::Folder(f), ObjPath::default()))).await.unwrap().is_empty());
+    }
+    for f in [
+        FolderKind::Logins,
+        FolderKind::Credentials,
+        FolderKind::LinkedServers,
+        FolderKind::Endpoints,
+        FolderKind::SqlLogs,
+        FolderKind::ExtendedEvents,
+        FolderKind::Jobs,
+        FolderKind::Replication,
+        FolderKind::HighAvailability,
+    ] {
+        s.children(Some((ObjectKind::Folder(f), ObjPath::default()))).await.unwrap();
+    }
     let schemas = s.children(Some((ObjectKind::Schema, ObjPath::db("openvclient_test").with_sub("#schemas")))).await.unwrap();
     assert!(schemas.iter().any(|n| n.label == "app"), "{:?}", schemas.iter().map(|n| &n.label).collect::<Vec<_>>());
     let tables = s.children(Some((ObjectKind::Folder(FolderKind::Tables), ObjPath::db("openvclient_test")))).await.unwrap();
     assert_eq!(tables.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), vec!["app.nokey", "app.users"]);
     let prog = s.children(Some((ObjectKind::Folder(FolderKind::Programmability), ObjPath::db("openvclient_test")))).await.unwrap();
-    assert_eq!(prog.len(), 3);
+    assert_eq!(prog.len(), 4);
     let procs = s.children(Some((ObjectKind::Folder(FolderKind::Procedures), base.clone()))).await.unwrap();
     assert!(s.ddl(ObjectKind::Procedure, &procs[0].path).await.unwrap().contains("SELECT @x + 1"));
     let users = base.clone().with_name("users");

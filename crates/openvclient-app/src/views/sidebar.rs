@@ -548,7 +548,7 @@ fn sql_children(ui: &mut egui::Ui, cx: &mut AppCtx, id: Uuid, parent: Option<(Ob
         }
         if resp.clicked() {
             match n.kind {
-                ObjectKind::Folder(FolderKind::Security) => cx.cmd(Cmd::OpenUsers(id)),
+                ObjectKind::Folder(FolderKind::Logins) => cx.cmd(Cmd::OpenUsers(id)),
                 ObjectKind::Folder(FolderKind::ActivityMonitor) => cx.cmd(Cmd::OpenMonitor(id)),
                 _ => {}
             }
@@ -583,7 +583,7 @@ fn object_menu(ui: &mut egui::Ui, cx: &mut AppCtx, id: Uuid, n: &TreeNode) {
             ui.close();
         }
     }
-    if !matches!(n.kind, ObjectKind::Folder(_) | ObjectKind::Column) && ui.button(ico(ICON_DATA_OBJECT, "Structure & DDL")).clicked() {
+    if !matches!(n.kind, ObjectKind::Folder(_) | ObjectKind::Column | ObjectKind::Item) && ui.button(ico(ICON_DATA_OBJECT, "Structure & DDL")).clicked() {
         cx.cmd(Cmd::OpenObject { conn: id, kind: n.kind, path: n.path.clone() });
         ui.close();
     }
@@ -704,7 +704,7 @@ fn object_menu(ui: &mut egui::Ui, cx: &mut AppCtx, id: Uuid, n: &TreeNode) {
     // Destructive actions last, behind confirmation.
     let droppable = match n.kind {
         ObjectKind::Database => caps.drop_database,
-        ObjectKind::Folder(_) => false,
+        ObjectKind::Folder(_) | ObjectKind::Item => false,
         _ => caps.edit_data || caps.drop_database,
     };
     if n.kind == ObjectKind::Table && caps.truncate {

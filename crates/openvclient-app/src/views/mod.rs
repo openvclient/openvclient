@@ -30,6 +30,9 @@ pub fn kind_icon(k: ObjectKind) -> MaterialIcon {
         ObjectKind::Folder(FolderKind::Columns) => ICON_VIEW_COLUMN,
         ObjectKind::Folder(FolderKind::Indexes) => ICON_BOLT,
         ObjectKind::Folder(FolderKind::Constraints) => ICON_KEY,
+        ObjectKind::Folder(FolderKind::Logins | FolderKind::DbUsers) => ICON_PERSON,
+        ObjectKind::Folder(FolderKind::Security | FolderKind::DbSecurity | FolderKind::ServerRoles | FolderKind::DbRoles | FolderKind::Credentials) => ICON_LOCK,
+        ObjectKind::Folder(FolderKind::Jobs | FolderKind::Agent) => ICON_SCHEDULE,
         ObjectKind::Folder(_) => ICON_FOLDER,
         ObjectKind::Table => ICON_TABLE,
         ObjectKind::View | ObjectKind::MaterializedView => ICON_TABLE_VIEW,
@@ -40,6 +43,7 @@ pub fn kind_icon(k: ObjectKind) -> MaterialIcon {
         ObjectKind::Column => ICON_VIEW_COLUMN,
         ObjectKind::Index => ICON_BOLT,
         ObjectKind::Constraint => ICON_KEY,
+        ObjectKind::Item => ICON_CIRCLE,
     }
 }
 
