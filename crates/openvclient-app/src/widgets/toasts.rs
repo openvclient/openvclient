@@ -1,5 +1,5 @@
-//! Non-blocking notifications, stacked bottom-right. Errors stay until
-//! dismissed; successes fade after a few seconds.
+//! Non-blocking notifications, stacked bottom-right. Every level fades after
+//! a few seconds (errors last longest); sticky toasts stay until dismissed.
 
 use std::time::{Duration, Instant};
 
@@ -97,7 +97,7 @@ impl Toasts {
             Level::Success => Some(Duration::from_millis(2500)),
             Level::Info => Some(Duration::from_secs(5)),
             Level::Warning => Some(Duration::from_secs(8)),
-            Level::Error => None,
+            Level::Error => Some(Duration::from_secs(8)),
         };
         self.items.retain(|t| t.sticky || ttl(t.level).is_none_or(|d| t.at.elapsed() < d));
         if self.items.is_empty() {
