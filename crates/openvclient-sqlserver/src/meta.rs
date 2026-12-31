@@ -80,7 +80,7 @@ fn server_folder(f: FolderKind) -> Option<Listing> {
         FolderKind::DbTriggers => l(None, "SELECT name, CASE WHEN is_disabled = 1 THEN 'disabled' ELSE '' END FROM sys.triggers WHERE parent_class = 0 ORDER BY name"),
         FolderKind::Storage => l(
             None,
-            "SELECT f.name, LOWER(f.type_desc) + ISNULL(' · ' + g.name, '') + ' · ' + CAST(f.size * 8 / 1024 AS varchar(20)) + ' MB' FROM sys.database_files f LEFT JOIN sys.filegroups g ON g.data_space_id = f.data_space_id ORDER BY f.file_id",
+            "SELECT f.name, LOWER(f.type_desc) COLLATE DATABASE_DEFAULT + ISNULL(' · ' + g.name COLLATE DATABASE_DEFAULT, '') + ' · ' + CAST(f.size * 8 / 1024 AS varchar(20)) + ' MB' FROM sys.database_files f LEFT JOIN sys.filegroups g ON g.data_space_id = f.data_space_id ORDER BY f.file_id",
         ),
         _ => None,
     }
