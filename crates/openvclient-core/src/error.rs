@@ -109,6 +109,8 @@ impl Error {
             "The secure (TLS) connection failed. Try the connection's TLS/SSL option (e.g. require without verification for self-signed certificates), or check the server's certificate."
         } else if has("too many connections") || has("remaining connection slots") || has("max_connections") {
             "The server reached its connection limit. Close idle sessions or raise the limit on the server."
+        } else if has("msg 4060") || has("cannot open database") || has("requested by the login") {
+            "The login connected, but cannot open that database (it is not mapped to a user there, lacks CONNECT permission, or is offline). Pick another database, or ask an administrator to map the login to it and set a default database."
         } else if has("password authentication failed")
             || has("access denied")
             || has("login failed")
@@ -117,7 +119,7 @@ impl Error {
             || has("noauth")
             || self.kind == ErrorKind::Auth
         {
-            "The server rejected the credentials. Check the user and password (and for MySQL the 'user'@'host' the account allows); for SSH tunnels check the SSH login too."
+            "The server rejected the credentials. Check the user and password (and which hosts the account may connect from); for SSH tunnels check the SSH login too."
         } else if (has("database") || has("schema")) && (has("does not exist") || has("unknown database") || has("cannot open database")) {
             "The database name is wrong or you lack access to it. Check the Database field in the connection."
         } else if has("permission denied") || has("insufficient privilege") || has("not authorized") {
@@ -173,6 +175,14 @@ impl From<tokio::task::JoinError> for Error {
 
 #[cfg(test)]
 mod redact_tests {
+    #[test]
+    fn msg_4060_is_database_access_not_credentials() {
+        let e = super::Error::server("Cannot open database \"X\" requested by the login. The login failed.").with_detail("Msg 4060, Level 11, State 1, Line 1");
+        let h = e.hint().unwrap();
+        assert!(h.contains("cannot open that database"));
+        assert!(!h.contains("password") && !h.contains("MySQL"));
+    }
+
     #[test]
     fn hides_url_passwords() {
         assert_eq!(super::redact("mongodb://bob:s3cr3t@db:27017/x failed"), "mongodb://bob:***@db:27017/x failed");
