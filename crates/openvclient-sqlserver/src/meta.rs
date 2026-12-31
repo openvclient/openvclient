@@ -20,12 +20,127 @@ fn human_kb(kb: Option<&String>) -> String {
     kb.and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0).map(|v| openvclient_core::containers::human_bytes((v * 1024.0) as u64)).unwrap_or_default()
 }
 
+/// A catalog folder that lists plain entries: which database to query and the
+/// two-column (name, detail) statement.
+struct Listing {
+    db: Option<&'static str>,
+    sql: &'static str,
+    /// Entries that can expand into their members (server roles).
+    role_members: bool,
+}
+
+fn server_folder(f: FolderKind) -> Option<Listing> {
+    let l = |db, sql| Some(Listing { db, sql, role_members: false });
+    match f {
+        FolderKind::Logins => l(
+            Some("master"),
+            "SELECT name, LOWER(REPLACE(type_desc, '_', ' ')) + CASE WHEN is_disabled = 1 THEN ' · disabled' ELSE '' END FROM sys.server_principals \
+             WHERE type IN ('S','U','G','E','X') AND name NOT LIKE '##%' ORDER BY name",
+        ),
+        FolderKind::ServerRoles => Some(Listing {
+            db: Some("master"),
+            sql: "SELECT name, CASE WHEN is_fixed_role = 1 THEN 'fixed' ELSE '' END FROM sys.server_principals WHERE type = 'R' ORDER BY is_fixed_role DESC, name",
+            role_members: true,
+        }),
+        FolderKind::Credentials => l(Some("master"), "SELECT name, credential_identity FROM sys.credentials ORDER BY name"),
+        FolderKind::LinkedServers => l(Some("master"), "SELECT name, product FROM sys.servers WHERE is_linked = 1 ORDER BY name"),
+        FolderKind::Endpoints => l(Some("master"), "SELECT name, LOWER(type_desc) + ' · ' + LOWER(state_desc) FROM sys.endpoints ORDER BY name"),
+        FolderKind::ServerTriggers => l(Some("master"), "SELECT name, CASE WHEN is_disabled = 1 THEN 'disabled' ELSE '' END FROM sys.server_triggers ORDER BY name"),
+        FolderKind::SqlLogs => l(
+            Some("master"),
+            "CREATE TABLE #l (a int, d nvarchar(40), s bigint); INSERT #l EXEC master.dbo.sp_enumerrorlogs; \
+             SELECT CASE WHEN a = 0 THEN 'Current' ELSE 'Archive #' + CAST(a AS varchar(10)) END, d + ' · ' + CAST(s / 1024 AS varchar(20)) + ' KB' FROM #l ORDER BY a",
+        ),
+        FolderKind::DatabaseMail => l(Some("msdb"), "SELECT name, ISNULL(description, '') FROM dbo.sysmail_profile ORDER BY name"),
+        FolderKind::MaintenancePlans => l(Some("msdb"), "SELECT name, ISNULL(description, '') FROM dbo.sysmaintplan_plans ORDER BY name"),
+        FolderKind::ExtendedEvents => l(
+            Some("master"),
+            "SELECT e.name, CASE WHEN x.name IS NULL THEN 'stopped' ELSE 'running' END FROM sys.server_event_sessions e LEFT JOIN sys.dm_xe_sessions x ON x.name = e.name ORDER BY e.name",
+        ),
+        FolderKind::Jobs => l(
+            Some("msdb"),
+            "SELECT j.name, CASE WHEN j.enabled = 1 THEN 'enabled' ELSE 'disabled' END + ISNULL(' · last run ' + CASE s.last_run_outcome WHEN 0 THEN 'failed' WHEN 1 THEN 'succeeded' WHEN 2 THEN 'retry' WHEN 3 THEN 'canceled' END, '') \
+             FROM dbo.sysjobs j LEFT JOIN dbo.sysjobservers s ON s.job_id = j.job_id ORDER BY j.name",
+        ),
+        FolderKind::Alerts => l(Some("msdb"), "SELECT name, CASE WHEN enabled = 1 THEN 'enabled' ELSE 'disabled' END FROM dbo.sysalerts ORDER BY name"),
+        FolderKind::Operators => l(Some("msdb"), "SELECT name, ISNULL(email_address, '') FROM dbo.sysoperators ORDER BY name"),
+        FolderKind::Proxies => l(Some("msdb"), "SELECT name, CASE WHEN enabled = 1 THEN 'enabled' ELSE 'disabled' END FROM dbo.sysproxies ORDER BY name"),
+        // Replication and Always On are list-only: what the catalog says exists.
+        FolderKind::Replication => l(
+            Some("master"),
+            "SELECT name, CASE WHEN is_published = 1 THEN 'publisher' WHEN is_merge_published = 1 THEN 'merge publisher' WHEN is_subscribed = 1 THEN 'subscriber' ELSE 'distributor' END \
+             FROM sys.databases WHERE is_published = 1 OR is_merge_published = 1 OR is_subscribed = 1 OR is_distributor = 1 ORDER BY name",
+        ),
+        FolderKind::HighAvailability => l(Some("master"), "SELECT name, ISNULL(LOWER(cluster_type_desc), '') FROM sys.availability_groups ORDER BY name"),
+        // Database-scoped (the caller's database).
+        FolderKind::DbUsers => {
+            l(None, "SELECT name, LOWER(REPLACE(type_desc, '_', ' ')) FROM sys.database_principals WHERE type IN ('S','U','G','E','X') AND name NOT IN ('sys','INFORMATION_SCHEMA') ORDER BY name")
+        }
+        FolderKind::DbRoles => l(None, "SELECT name, CASE WHEN is_fixed_role = 1 THEN 'fixed' ELSE '' END FROM sys.database_principals WHERE type = 'R' ORDER BY is_fixed_role DESC, name"),
+        FolderKind::DbTriggers => l(None, "SELECT name, CASE WHEN is_disabled = 1 THEN 'disabled' ELSE '' END FROM sys.triggers WHERE parent_class = 0 ORDER BY name"),
+        FolderKind::Storage => l(
+            None,
+            "SELECT f.name, LOWER(f.type_desc) COLLATE DATABASE_DEFAULT + ISNULL(' · ' + g.name COLLATE DATABASE_DEFAULT, '') + ' · ' + CAST(f.size * 8 / 1024 AS varchar(20)) + ' MB' FROM sys.database_files f LEFT JOIN sys.filegroups g ON g.data_space_id = f.data_space_id ORDER BY f.file_id",
+        ),
+        _ => None,
+    }
+}
+
+impl Listing {
+    async fn list(&self, s: &MsSession, db: &str) -> Result<Vec<TreeNode>> {
+        soft(items(s, self.db.unwrap_or(db), self.sql, &[], false).await.map(|mut v| {
+            if self.role_members {
+                for n in &mut v {
+                    n.path = ObjPath::default().with_sub(format!("#role:{}", n.label));
+                    n.expandable = true;
+                }
+            }
+            v
+        }))
+    }
+}
+
+/// Run a two-column (name, detail) statement and turn the rows into leaf entries.
+async fn items(s: &MsSession, db: &str, sql: &str, params: &[&dyn tiberius::ToSql], leaf: bool) -> Result<Vec<TreeNode>> {
+    let mut c = s.conn(Some(db)).await?;
+    let rows = text_rows(&mut c, sql, params).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let name = r[0].clone().unwrap_or_default();
+            let n = TreeNode::new(ObjectKind::Item, name.clone(), ObjPath::db(db).with_sub(name)).detail(r.get(1).cloned().flatten().unwrap_or_default());
+            if leaf { n.leaf() } else { n }
+        })
+        .collect())
+}
+
+/// A login that cannot see a catalog (or a host without that feature, such as
+/// Agent on Azure SQL) gets an empty node, not an error toast.
+fn soft(r: Result<Vec<TreeNode>>) -> Result<Vec<TreeNode>> {
+    match r {
+        Err(e) => {
+            let m = e.to_string().to_lowercase();
+            if ["permission", "denied", "invalid object name", "cannot open database", "not supported", "could not find stored procedure"].iter().any(|k| m.contains(k)) {
+                Ok(Vec::new())
+            } else {
+                Err(e)
+            }
+        }
+        ok => ok,
+    }
+}
+
 pub async fn children(s: &MsSession, node: Option<(ObjectKind, ObjPath)>) -> Result<Vec<TreeNode>> {
     // Object Explorer layout, as in SQL Server Management Studio.
     let Some((kind, path)) = node else {
         return Ok(vec![
             TreeNode::folder(FolderKind::Databases, ObjPath::default()),
-            TreeNode::folder(FolderKind::Security, ObjPath::default()).leaf().detail("logins"),
+            TreeNode::folder(FolderKind::Security, ObjPath::default()),
+            TreeNode::folder(FolderKind::ServerObjects, ObjPath::default()),
+            TreeNode::folder(FolderKind::Management, ObjPath::default()),
+            TreeNode::folder(FolderKind::Agent, ObjPath::default()),
+            TreeNode::folder(FolderKind::Replication, ObjPath::default()),
+            TreeNode::folder(FolderKind::HighAvailability, ObjPath::default()),
             TreeNode::folder(FolderKind::ActivityMonitor, ObjPath::default()).leaf(),
         ]);
     };
@@ -62,16 +177,63 @@ pub async fn children(s: &MsSession, node: Option<(ObjectKind, ObjPath)>) -> Res
             TreeNode::folder(FolderKind::Tables, ObjPath::db(&db)),
             TreeNode::folder(FolderKind::Views, ObjPath::db(&db)),
             TreeNode::folder(FolderKind::Programmability, ObjPath::db(&db)),
+            TreeNode::folder(FolderKind::DbSecurity, ObjPath::db(&db)),
+            TreeNode::folder(FolderKind::Storage, ObjPath::db(&db)),
+        ]),
+        ObjectKind::Folder(FolderKind::DbSecurity) => Ok(vec![
+            TreeNode::folder(FolderKind::DbUsers, ObjPath::db(&db)),
+            TreeNode::folder(FolderKind::DbRoles, ObjPath::db(&db)),
             TreeNode::new(ObjectKind::Schema, "Schemas", ObjPath::db(&db).with_sub("#schemas")),
         ]),
+        ObjectKind::Folder(f) if path.schema.is_none() && path.name.is_none() && server_folder(f).is_some() => server_folder(f).unwrap().list(s, &db).await,
+        ObjectKind::Folder(FolderKind::Security) => Ok(vec![
+            TreeNode::folder(FolderKind::Logins, ObjPath::default()),
+            TreeNode::folder(FolderKind::ServerRoles, ObjPath::default()),
+            TreeNode::folder(FolderKind::Credentials, ObjPath::default()),
+        ]),
+        ObjectKind::Folder(FolderKind::ServerObjects) => Ok(vec![
+            TreeNode::folder(FolderKind::LinkedServers, ObjPath::default()),
+            TreeNode::folder(FolderKind::Endpoints, ObjPath::default()),
+            TreeNode::folder(FolderKind::ServerTriggers, ObjPath::default()),
+        ]),
+        ObjectKind::Folder(FolderKind::Management) => Ok(vec![
+            TreeNode::folder(FolderKind::SqlLogs, ObjPath::default()),
+            TreeNode::folder(FolderKind::DatabaseMail, ObjPath::default()),
+            TreeNode::folder(FolderKind::MaintenancePlans, ObjPath::default()),
+            TreeNode::folder(FolderKind::ExtendedEvents, ObjPath::default()),
+        ]),
+        ObjectKind::Folder(FolderKind::Agent) => Ok(vec![
+            TreeNode::folder(FolderKind::Jobs, ObjPath::default()),
+            TreeNode::folder(FolderKind::Alerts, ObjPath::default()),
+            TreeNode::folder(FolderKind::Operators, ObjPath::default()),
+            TreeNode::folder(FolderKind::Proxies, ObjPath::default()),
+        ]),
+        // Server role members.
+        ObjectKind::Item if path.sub.as_deref().is_some_and(|x| x.starts_with("#role:")) => {
+            let role = path.sub.clone().unwrap_or_default().trim_start_matches("#role:").to_string();
+            soft(
+                items(
+                    s,
+                    "master",
+                    "SELECT m.name, m.type_desc FROM sys.server_role_members rm JOIN sys.server_principals r ON r.principal_id = rm.role_principal_id \
+                     JOIN sys.server_principals m ON m.principal_id = rm.member_principal_id WHERE r.name = @P1 ORDER BY m.name",
+                    &[&role.as_str()],
+                    true,
+                )
+                .await,
+            )
+        }
         ObjectKind::Schema if path.sub.as_deref() == Some("#schemas") => {
             let mut c = s.conn(Some(&db)).await?;
             let rows = text_rows(&mut c, "SELECT name FROM sys.schemas WHERE name NOT IN ('guest','INFORMATION_SCHEMA','sys') AND name NOT LIKE 'db[_]%' ORDER BY name", &[]).await?;
             Ok(rows.into_iter().filter_map(|r| r[0].clone()).map(|n| TreeNode::new(ObjectKind::Schema, n.clone(), ObjPath::db(&db).with_schema(n)).leaf()).collect())
         }
-        ObjectKind::Folder(FolderKind::Programmability) => {
-            Ok(vec![TreeNode::folder(FolderKind::Procedures, ObjPath::db(&db)), TreeNode::folder(FolderKind::Functions, ObjPath::db(&db)), TreeNode::folder(FolderKind::Sequences, ObjPath::db(&db))])
-        }
+        ObjectKind::Folder(FolderKind::Programmability) => Ok(vec![
+            TreeNode::folder(FolderKind::Procedures, ObjPath::db(&db)),
+            TreeNode::folder(FolderKind::Functions, ObjPath::db(&db)),
+            TreeNode::folder(FolderKind::Sequences, ObjPath::db(&db)),
+            TreeNode::folder(FolderKind::DbTriggers, ObjPath::db(&db)),
+        ]),
         ObjectKind::Folder(f @ (FolderKind::Tables | FolderKind::Views | FolderKind::Procedures | FolderKind::Functions | FolderKind::Sequences)) => {
             let (types, okind, leaf) = match f {
                 FolderKind::Tables => ("'U'", ObjectKind::Table, false),

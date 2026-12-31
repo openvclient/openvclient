@@ -72,6 +72,31 @@ pub enum FolderKind {
     Columns,
     Indexes,
     Constraints,
+    Logins,
+    ServerRoles,
+    Credentials,
+    ServerObjects,
+    LinkedServers,
+    Endpoints,
+    ServerTriggers,
+    Management,
+    SqlLogs,
+    DatabaseMail,
+    MaintenancePlans,
+    ExtendedEvents,
+    Agent,
+    Jobs,
+    Alerts,
+    Operators,
+    Proxies,
+    Replication,
+    HighAvailability,
+    DbSecurity,
+    DbUsers,
+    DbRoles,
+    DbSchemas,
+    Storage,
+    DbTriggers,
 }
 
 impl FolderKind {
@@ -94,6 +119,31 @@ impl FolderKind {
             FolderKind::Columns => "Columns",
             FolderKind::Indexes => "Indexes",
             FolderKind::Constraints => "Keys & constraints",
+            FolderKind::Logins => "Logins",
+            FolderKind::ServerRoles => "Server Roles",
+            FolderKind::Credentials => "Credentials",
+            FolderKind::ServerObjects => "Server Objects",
+            FolderKind::LinkedServers => "Linked Servers",
+            FolderKind::Endpoints => "Endpoints",
+            FolderKind::ServerTriggers => "Server Triggers",
+            FolderKind::Management => "Management",
+            FolderKind::SqlLogs => "SQL Server Logs",
+            FolderKind::DatabaseMail => "Database Mail",
+            FolderKind::MaintenancePlans => "Maintenance Plans",
+            FolderKind::ExtendedEvents => "Extended Events",
+            FolderKind::Agent => "SQL Server Agent",
+            FolderKind::Jobs => "Jobs",
+            FolderKind::Alerts => "Alerts",
+            FolderKind::Operators => "Operators",
+            FolderKind::Proxies => "Proxies",
+            FolderKind::Replication => "Replication",
+            FolderKind::HighAvailability => "Always On High Availability",
+            FolderKind::DbSecurity => "Security",
+            FolderKind::DbUsers => "Users",
+            FolderKind::DbRoles => "Database Roles",
+            FolderKind::DbSchemas => "Schemas",
+            FolderKind::Storage => "Storage",
+            FolderKind::DbTriggers => "Database Triggers",
         }
     }
 }
@@ -115,6 +165,8 @@ pub enum ObjectKind {
     Column,
     Index,
     Constraint,
+    /// Generic catalog entry (login, job, linked server…): no rows, no DDL.
+    Item,
 }
 
 impl ObjectKind {
@@ -135,6 +187,7 @@ impl ObjectKind {
             ObjectKind::Column => "Column",
             ObjectKind::Index => "Index",
             ObjectKind::Constraint => "Constraint",
+            ObjectKind::Item => "Item",
         }
     }
 
@@ -225,7 +278,7 @@ pub struct TreeNode {
 
 impl TreeNode {
     pub fn new(kind: ObjectKind, label: impl Into<String>, path: ObjPath) -> Self {
-        let expandable = !matches!(kind, ObjectKind::Column | ObjectKind::Index | ObjectKind::Constraint);
+        let expandable = !matches!(kind, ObjectKind::Column | ObjectKind::Index | ObjectKind::Constraint | ObjectKind::Item);
         Self { kind, label: label.into(), path, detail: None, expandable }
     }
     pub fn folder(f: FolderKind, path: ObjPath) -> Self {
