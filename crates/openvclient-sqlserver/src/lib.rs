@@ -171,7 +171,7 @@ pub(crate) fn ms_err(e: tiberius::error::Error) -> Error {
         tiberius::error::Error::Server(t) => {
             let kind = match t.code() {
                 18456 | 18452 => ErrorKind::Auth,
-                4060 | 233 | 10054 | 596 => ErrorKind::Connection,
+                233 | 10054 | 596 => ErrorKind::Connection,
                 // Severity 20+ terminates the connection.
                 _ if t.class() >= 20 => ErrorKind::Connection,
                 3617 => ErrorKind::Cancelled,
@@ -542,6 +542,7 @@ impl SqlSession for MsSession {
             spid: Mutex::new(spid),
             target: self.target.clone(),
             database: Mutex::new(db),
+            notice: Mutex::new(None),
             rt: tokio::runtime::Handle::current(),
             suspect: Default::default(),
             cancel_requested: Default::default(),
@@ -758,6 +759,8 @@ struct MsConsole {
     spid: Mutex<String>,
     target: Target,
     database: Mutex<String>,
+    /// One-time message shown before the next results (database fallback).
+    notice: Mutex<Option<String>>,
     rt: tokio::runtime::Handle,
     /// Set after any error; the next run checks the session is still alive.
     suspect: std::sync::atomic::AtomicBool,
@@ -797,7 +800,15 @@ impl MsConsole {
         }
         if slot.is_none() {
             let db = self.database.lock().clone();
-            let mut c = self.target.connect(&db).await?;
+            let mut c = match self.target.connect(&db).await {
+                Err(e) if !db.eq_ignore_ascii_case("master") && e.detail.as_deref().is_some_and(|d| d.starts_with("Msg 4060")) => {
+                    let c = self.target.connect("master").await?;
+                    *self.database.lock() = "master".to_string();
+                    *self.notice.lock() = Some(format!("This login cannot open database \"{db}\" (Msg 4060). The session is using master instead; use the database picker or USE to switch."));
+                    c
+                }
+                other => other?,
+            };
             let spid = text_rows(&mut c, "SELECT CAST(@@SPID AS int)", &[]).await?.first().and_then(|r| r[0].clone()).unwrap_or_default();
             *self.spid.lock() = spid;
             *slot = Some(c);
@@ -869,6 +880,9 @@ impl SqlConsole for MsConsole {
             }
             .await;
             let failed = outcome.is_err();
+            if let Some(n) = self.notice.lock().take() {
+                out.push(StatementResult { sql: "-- database context".into(), elapsed: Duration::ZERO, outcome: Ok(StatementOutcome::Done(n)) });
+            }
             out.push(StatementResult { sql, elapsed: t.elapsed(), outcome });
             if failed {
                 break;
