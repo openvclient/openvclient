@@ -408,6 +408,7 @@ impl SqlSession for MySession {
             metrics: true,
             users: true,
             grants: rw,
+            login_properties: false,
             edit_data: rw,
             truncate: rw,
             backup: admin::find_tool(admin::dump_tools(self.mariadb)).is_some(),

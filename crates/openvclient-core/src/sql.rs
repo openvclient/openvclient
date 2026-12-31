@@ -38,6 +38,8 @@ pub struct SqlCapabilities {
     /// Separate roles that are not login users (PostgreSQL).
     pub roles: bool,
     pub grants: bool,
+    /// Login/user properties dialog (SSMS-style) is available.
+    pub login_properties: bool,
     pub edit_data: bool,
     pub truncate: bool,
     pub backup: bool,
@@ -386,6 +388,69 @@ pub struct PrincipalSpec {
     pub create_role: bool,
 }
 
+/// One database a login can be mapped to (SSMS "User Mapping" page).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DbMapping {
+    pub database: String,
+    /// Database user name; `None` when the login is not mapped to this database.
+    pub user: Option<String>,
+    pub default_schema: String,
+    /// Database roles the user is a member of.
+    pub roles: Vec<String>,
+}
+
+/// Everything the login properties dialog edits. Connectors fill the option
+/// lists so the UI stays engine-neutral.
+#[derive(Clone, Default, PartialEq)]
+pub struct LoginProps {
+    pub name: String,
+    pub windows_auth: bool,
+    /// New password; empty on an existing login means "unchanged".
+    pub password: String,
+    pub check_policy: bool,
+    pub check_expiration: bool,
+    pub must_change: bool,
+    pub default_database: String,
+    pub default_language: String,
+    pub server_roles: Vec<String>,
+    pub connect_denied: bool,
+    pub disabled: bool,
+    pub mappings: Vec<DbMapping>,
+    pub server_role_options: Vec<String>,
+    pub db_role_options: Vec<String>,
+    pub database_options: Vec<String>,
+    pub language_options: Vec<String>,
+}
+
+// Never print the password, even from `{:?}` in a log line.
+impl std::fmt::Debug for LoginProps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginProps").field("name", &self.name).field("password", &if self.password.is_empty() { "" } else { "<redacted>" }).finish_non_exhaustive()
+    }
+}
+
+/// A batch of a generated script, run on `database` (server default if `None`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptStep {
+    pub database: Option<String>,
+    pub sql: String,
+}
+
+impl ScriptStep {
+    /// Human readable script: each step preceded by `USE` when it targets a database.
+    pub fn render(steps: &[ScriptStep]) -> String {
+        let mut out = String::new();
+        for st in steps {
+            if let Some(db) = &st.database {
+                out.push_str(&format!("USE [{}];\n", db.replace(']', "]]")));
+            }
+            out.push_str(&st.sql);
+            out.push_str("\n\n");
+        }
+        out.trim_end().to_string()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum GrantTarget {
     Database(String),
@@ -515,6 +580,28 @@ pub trait SqlSession: ServiceSession {
     fn privilege_names(&self, target: &GrantTarget) -> Vec<&'static str> {
         let _ = target;
         Vec::new()
+    }
+    /// Current properties of a login, or defaults for a new one when `name` is `None`.
+    async fn login_props(&self, name: Option<&str>) -> Result<LoginProps> {
+        let _ = name;
+        Err(Error::unsupported("Login properties are not available for this engine"))
+    }
+    /// The statements that turn `original` (`None` = create) into `new`.
+    /// With `redact`, the password is masked so the script is safe to show.
+    fn login_script(&self, original: Option<&LoginProps>, new: &LoginProps, redact: bool) -> Result<Vec<ScriptStep>> {
+        let _ = (original, new, redact);
+        Err(Error::unsupported("Login properties are not available for this engine"))
+    }
+    /// Apply the changes from [`SqlSession::login_script`] in order.
+    async fn apply_login(&self, original: Option<&LoginProps>, new: &LoginProps) -> Result<()> {
+        for step in self.login_script(original, new, false)? {
+            self.run(step.database.as_deref(), &step.sql).await?;
+        }
+        Ok(())
+    }
+    async fn set_principal_enabled(&self, name: &str, enabled: bool) -> Result<()> {
+        let _ = (name, enabled);
+        Err(Error::unsupported("User management is not available for this engine"))
     }
     async fn backup(&self, req: BackupRequest) -> Result<String> {
         let _ = req;

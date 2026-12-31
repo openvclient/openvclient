@@ -5,12 +5,16 @@ use egui_material_icons::icons::*;
 use openvclient_core::sql::{GrantSpec, GrantTarget, ObjPath, PrincipalSpec};
 use openvclient_core::sqltext::Dialect;
 use openvclient_core::{Result, ResultSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::bg::{Job, poll};
 use crate::theme::{self, ico};
-use crate::widgets::grid::{Grid, GridState, Overlay};
+use crate::views::login_props::{LoginDialog, Outcome};
+use crate::widgets::grid::{Grid, GridEvent, GridState, Overlay};
 
 #[derive(Clone, Copy, PartialEq)]
 enum TargetKind {
@@ -37,6 +41,8 @@ pub struct UsersTab {
     grant_obj: String,
     grant_privs: Vec<&'static str>,
     grant_option: bool,
+    login: Option<LoginDialog>,
+    refresh: Arc<AtomicBool>,
 }
 
 impl UsersTab {
@@ -58,6 +64,8 @@ impl UsersTab {
             grant_obj: String::new(),
             grant_privs: Vec::new(),
             grant_option: false,
+            login: None,
+            refresh: Arc::default(),
         }
     }
 
@@ -88,6 +96,20 @@ impl UsersTab {
                 Err(e) => cx.toasts.error("Action failed", &e),
             }
         }
+        if self.refresh.swap(false, Ordering::Relaxed) {
+            self.list = None;
+        }
+        if let Some(d) = &mut self.login {
+            match d.show(ui.ctx(), cx, &s) {
+                Outcome::Open => {}
+                Outcome::Closed => self.login = None,
+                Outcome::Saved => {
+                    self.login = None;
+                    self.list = None;
+                    self.privs = None;
+                }
+            }
+        }
         if self.list.is_none() && self.list_job.is_none() {
             let s2 = s.clone();
             self.list_job = Some(cx.bg.spawn("Loading users", async move { s2.principals().await }));
@@ -99,7 +121,9 @@ impl UsersTab {
                     self.list = None;
                     self.privs = None;
                 }
-                if caps.grants && ui.button(ico(ICON_PERSON_ADD, if caps.roles { "New role" } else { "New user" })).clicked() {
+                if caps.login_properties && ui.button(ico(ICON_PERSON_ADD, "New login")).clicked() {
+                    self.login = Some(LoginDialog::new(cx, &s, None));
+                } else if !caps.login_properties && caps.grants && ui.button(ico(ICON_PERSON_ADD, if caps.roles { "New role" } else { "New user" })).clicked() {
                     self.form = Some(PrincipalSpec { can_login: true, host: mysql.then(|| "%".to_string()), ..Default::default() });
                 }
             });
@@ -162,9 +186,15 @@ impl UsersTab {
             Ok(rs) => rs.clone(),
         };
         let host_col = rs.column_index("host");
+        let type_col = rs.column_index("type");
+        if caps.login_properties {
+            self.grid.open_on_double_click = true;
+            self.grid.row_menu = vec![("props", "Properties…".into()), ("enable", "Enable login".into()), ("disable", "Disable login".into()), ("delete", "Delete login…".into())];
+        }
         let avail = ui.available_height();
+        let mut events = Vec::new();
         egui::Panel::top(egui::Id::unique(("users_list", self.conn))).resizable(true).default_size(avail * 0.45).show(ui, |ui| {
-            Grid {
+            events = Grid {
                 id: egui::Id::unique(("users", self.conn)),
                 rs: &rs,
                 editable: false,
@@ -176,6 +206,37 @@ impl UsersTab {
             }
             .show(ui, &mut self.grid);
         });
+        for ev in events {
+            let (row, id) = match ev {
+                GridEvent::RowOpen(r) => (r, "props"),
+                GridEvent::RowMenu { row, id } => (row, id),
+                _ => continue,
+            };
+            let Some(r) = rs.rows.get(row) else { continue };
+            let name = r[0].to_text().unwrap_or_default();
+            if type_col.and_then(|c| r[c].to_text()).as_deref() == Some("SERVER_ROLE") {
+                cx.toasts.info("Server role", "Properties are available for logins, not server roles.");
+                continue;
+            }
+            match id {
+                "props" => self.login = Some(LoginDialog::new(cx, &s, Some(name))),
+                "enable" | "disable" => {
+                    let (s2, enabled) = (s.clone(), id == "enable");
+                    self.action = Some(cx.bg.spawn(if enabled { "Enabling login" } else { "Disabling login" }, async move { s2.set_principal_enabled(&name, enabled).await }));
+                }
+                "delete" => {
+                    let (s2, n, refresh) = (s.clone(), name.clone(), self.refresh.clone());
+                    cx.confirm(Some(self.conn), format!("Delete login {name}?"), "The login is removed. Database users mapped to it become orphaned.", "Delete", Some(name), move |cx| {
+                        crate::views::dialogs::track(cx, format!("Deleting {n}"), "Login deleted", None, async move {
+                            let r = s2.drop_principal(&n, None).await;
+                            refresh.store(true, Ordering::Relaxed);
+                            r
+                        });
+                    });
+                }
+                _ => {}
+            }
+        }
         let sel = self.grid.selected.and_then(|(r, _)| rs.rows.get(r)).map(|row| (row[0].to_text().unwrap_or_default(), host_col.and_then(|h| row[h].to_text())));
         if sel != self.selected {
             self.selected = sel.clone();

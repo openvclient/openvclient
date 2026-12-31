@@ -5,6 +5,7 @@ pub mod docker;
 pub mod erd;
 pub mod files;
 pub mod home;
+pub mod login_props;
 pub mod monitor;
 pub mod object;
 pub mod palette;
