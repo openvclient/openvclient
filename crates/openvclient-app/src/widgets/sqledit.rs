@@ -252,6 +252,7 @@ pub fn sql_editor(ui: &mut egui::Ui, id: egui::Id, text: &mut String, dialect: D
     let out = egui::TextEdit::multiline(text)
         .id(id)
         .code_editor()
+        .hint_text("Write SQL here…  (⌘⏎ runs the statement at the cursor)")
         .font(FontId::monospace(font_size))
         .desired_width(f32::INFINITY)
         .desired_rows(4)
