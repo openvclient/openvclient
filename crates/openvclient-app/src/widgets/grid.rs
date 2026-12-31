@@ -21,6 +21,10 @@ pub struct GridState {
     view_key: Option<(usize, Option<(usize, bool)>, String, u64)>,
     pub editing: Option<(usize, usize, String)>,
     pub detail_open: bool,
+    /// Double-click emits `RowOpen` instead of showing the value.
+    pub open_on_double_click: bool,
+    /// Extra `(id, label)` entries at the top of the cell context menu.
+    pub row_menu: Vec<(&'static str, String)>,
     /// Data columns kept in place on the left while the rest scroll sideways.
     pub frozen: usize,
     /// Shared vertical scroll offset of the frozen and scrolling parts.
@@ -77,6 +81,13 @@ pub enum GridEvent {
         col: usize,
         value: Value,
         exclude: bool,
+    },
+    /// Double-click on a row when `GridState::open_on_double_click` is set.
+    RowOpen(usize),
+    /// An entry from `GridState::row_menu` was chosen for this row.
+    RowMenu {
+        row: usize,
+        id: &'static str,
     },
 }
 
@@ -357,12 +368,23 @@ impl<'a> Grid<'a> {
                                     None => rs.rows[r][c].to_text().unwrap_or_default(),
                                 };
                                 st.editing = Some((r, c, cur));
+                            } else if st.open_on_double_click {
+                                events.push(GridEvent::RowOpen(r));
                             } else {
                                 st.detail_open = true;
                             }
                         }
                         resp.context_menu(|ui| {
                             st.selected = Some((r, c));
+                            if !st.row_menu.is_empty() {
+                                for (id, label) in &st.row_menu {
+                                    if ui.button(label).clicked() {
+                                        events.push(GridEvent::RowMenu { row: r, id });
+                                        ui.close();
+                                    }
+                                }
+                                ui.separator();
+                            }
                             if ui.button("Copy value").clicked() {
                                 let v = pending.cloned().unwrap_or_else(|| rs.rows[r][c].to_text()).unwrap_or_else(|| "NULL".into());
                                 ui.ctx().copy_text(v);

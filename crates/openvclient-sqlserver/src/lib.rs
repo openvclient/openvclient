@@ -2,6 +2,7 @@
 //! the sys.* catalog views; plans from SHOWPLAN_ALL / STATISTICS PROFILE.
 
 mod aad;
+mod login;
 mod meta;
 
 use std::collections::HashMap;
@@ -479,6 +480,7 @@ impl SqlSession for MsSession {
             users: true,
             roles: true,
             grants: rw,
+            login_properties: rw,
             edit_data: rw,
             truncate: rw,
             backup: !self.azure,
@@ -706,6 +708,18 @@ impl SqlSession for MsSession {
         let privs = spec.privileges.join(", ");
         let stmt = if revoke { format!("REVOKE {privs}{on} FROM {user}") } else { format!("GRANT {privs}{on} TO {user}{}", if spec.with_grant_option { " WITH GRANT OPTION" } else { "" }) };
         self.run_on(db.as_deref(), &format!("{ensure}\n{stmt}")).await.map(|_| ())
+    }
+
+    async fn login_props(&self, name: Option<&str>) -> Result<LoginProps> {
+        login::load(self, name).await
+    }
+
+    fn login_script(&self, original: Option<&LoginProps>, new: &LoginProps, redact: bool) -> Result<Vec<ScriptStep>> {
+        login::script(original, new, redact)
+    }
+
+    async fn set_principal_enabled(&self, name: &str, enabled: bool) -> Result<()> {
+        self.set_login_enabled(name, enabled).await
     }
 
     fn privilege_names(&self, target: &GrantTarget) -> Vec<&'static str> {

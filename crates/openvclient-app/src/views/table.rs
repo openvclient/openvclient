@@ -391,6 +391,8 @@ impl TableTab {
                             self.offset = 0;
                             self.load(cx);
                         }
+                        // Only opt-in views (users) emit these.
+                        GridEvent::RowOpen(_) | GridEvent::RowMenu { .. } => {}
                     }
                 }
             }
