@@ -65,6 +65,8 @@ pub struct SqlTab {
     editor: EditorState,
     n: u64,
     pending_confirm: bool,
+    /// The session-open error banner was dismissed (reset on reconnect).
+    banner_dismissed: bool,
     /// Last known cursor/selection; clicking a toolbar button unfocuses the
     /// editor, so the live values would be gone by then.
     last_cursor: Option<usize>,
@@ -114,6 +116,7 @@ impl SqlTab {
             editor,
             n,
             pending_confirm: false,
+            banner_dismissed: false,
             last_cursor: None,
             last_selection: None,
         }
@@ -259,6 +262,7 @@ impl SqlTab {
 
     fn reopen(&mut self, cx: &mut AppCtx) {
         self.close(&cx.bg);
+        self.banner_dismissed = false;
         if let Some(s) = cx.conns.session(self.conn).and_then(|h| h.sql()).cloned() {
             let db = self.database.clone();
             self.console = Console::Opening(cx.bg.spawn("Opening SQL session", async move { s.open_console(db).await }));
@@ -412,7 +416,7 @@ impl SqlTab {
         // Toolbar. Narrow windows get icon-only secondary buttons (labels in tooltips).
         let compact = ui.available_width() < 1150.0;
         let lab = |icon: egui_material_icons::MaterialIcon, text: &str| if compact { String::from(icon) } else { ico(icon, text) };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if running {
                 if theme::danger_button(ui, ico(ICON_STOP, &theme::kbd("Cancel  ⌘."))).clicked()
                     && let Some(c) = self.console()
@@ -487,27 +491,35 @@ impl SqlTab {
                     self.manual_tx = !self.manual_tx;
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                match &self.console {
-                    Console::Ready(c) => {
-                        let db = c.current_database().unwrap_or_default();
-                        ui.label(RichText::new(ico(ICON_DATABASE, &db)).color(t.muted_fg)).on_hover_text("Dedicated session for this tab. Transactions and SET persist.");
-                        theme::dot(ui, t.accent);
-                    }
-                    Console::Opening(_) => crate::views::busy(ui, "opening session"),
-                    Console::Failed(_) | Console::Closed => {
-                        if ui.button(ico(ICON_REFRESH, "Reconnect session")).clicked() {
-                            self.reopen(cx);
-                        }
+            // Session status follows the buttons and wraps with them instead of clipping.
+            ui.separator();
+            if let Some(p) = cx.store.profile(self.conn) {
+                theme::badge(ui, p.environment.short(), theme::env_color(ui, p.environment)).on_hover_text(crate::views::env_tip(p.environment));
+            }
+            match &self.console {
+                Console::Ready(c) => {
+                    theme::dot(ui, t.accent);
+                    let db = c.current_database().unwrap_or_default();
+                    ui.label(RichText::new(ico(ICON_DATABASE, &db)).color(t.muted_fg)).on_hover_text("Dedicated session for this tab. Transactions and SET persist.");
+                }
+                Console::Opening(_) => crate::views::busy(ui, "opening session"),
+                Console::Failed(_) | Console::Closed => {
+                    if ui.button(ico(ICON_REFRESH, "Reconnect session")).clicked() {
+                        self.reopen(cx);
                     }
                 }
-                if let Some(p) = cx.store.profile(self.conn) {
-                    theme::badge(ui, p.environment.short(), theme::env_color(ui, p.environment)).on_hover_text(crate::views::env_tip(p.environment));
-                }
-            });
+            }
         });
-        if let Console::Failed(e) = &self.console {
-            crate::views::error_box(ui, e);
+        if let Console::Failed(e) = &self.console
+            && !self.banner_dismissed
+        {
+            ui.add_space(theme::space::XS);
+            egui::ScrollArea::vertical().id_salt(("sql_banner", tab_id)).max_height(150.0).auto_shrink([false, true]).show(ui, |ui| {
+                crate::views::error_box(ui, e);
+            });
+            if ui.small_button(ico(ICON_CLOSE, "Dismiss")).clicked() {
+                self.banner_dismissed = true;
+            }
         }
         ui.add_space(theme::space::XS);
 
@@ -663,7 +675,10 @@ impl SqlTab {
                     return;
                 }
                 let Some(r) = self.results.get(self.active) else {
-                    crate::views::unsupported(ui, &theme::kbd("Run a statement with ⌘⏎. Results, row counts and errors appear here."));
+                    let h = ui.available_height();
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h), egui::Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
+                        ui.label(RichText::new(theme::kbd("Run a statement with ⌘⏎. Results, row counts and errors appear here.")).color(t.muted_fg));
+                    });
                     return;
                 };
                 let elapsed = openvclient_core::elapsed_ms(r.elapsed);

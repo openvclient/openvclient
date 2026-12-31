@@ -82,8 +82,8 @@ pub fn show(ui: &mut egui::Ui, rs: &ResultSet, rows: &[usize], st: &mut ChartSta
             if ui.selectable_label(x == usize::MAX, "row number").clicked() {
                 st.x = Some(usize::MAX);
             }
-            for c in 0..rs.columns.len() {
-                if ui.selectable_label(x == c, &rs.columns[c].name).clicked() {
+            for (c, col) in rs.columns.iter().enumerate() {
+                if ui.selectable_label(x == c, &col.name).clicked() {
                     st.x = Some(c);
                 }
             }
