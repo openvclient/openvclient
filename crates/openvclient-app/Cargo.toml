@@ -44,7 +44,7 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11", "accesskit", "clipboard", "links"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11", "accesskit", "clipboard", "links"] }
 egui = "0.38"
 egui_extras = "0.38"
 egui_tiles = "0.19"
@@ -71,7 +71,7 @@ workspace = true
 # machines without OpenGL 2+, such as Remote Desktop sessions and VMs that
 # only have the Microsoft Basic Display Adapter. glow stays the default.
 [target.'cfg(windows)'.dependencies]
-eframe = { version = "0.37", default-features = false, features = ["wgpu"] }
+eframe = { version = "0.38", default-features = false, features = ["wgpu"] }
 # Close cleanly when Restart Manager (installers) or a logoff ends the app.
 raw-window-handle = "0.6"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Recovery", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
