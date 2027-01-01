@@ -175,8 +175,8 @@ impl ContainerSession for DockerSession {
         self.guard()?;
         let d = &self.docker;
         match action {
-            ContainerAction::Start => d.start_container(id, None::<StartContainerOptions>).await,
-            ContainerAction::Stop => d.stop_container(id, None::<StopContainerOptions>).await,
+            ContainerAction::Start => d.start_container(id, None::<StartContainerOptions>).await.map(|_| ()),
+            ContainerAction::Stop => d.stop_container(id, None::<StopContainerOptions>).await.map(|_| ()),
             ContainerAction::Restart => d.restart_container(id, None::<RestartContainerOptions>).await,
             ContainerAction::Pause => d.pause_container(id).await,
             ContainerAction::Unpause => d.unpause_container(id).await,
