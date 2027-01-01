@@ -146,6 +146,9 @@ fn ftp_err(e: FtpError) -> Error {
 impl Target {
     fn tls_config(&self) -> Result<tokio_rustls::rustls::ClientConfig> {
         use tokio_rustls::rustls;
+        // rustls deprecates the ring provider (no post-quantum support); keep it
+        // deliberately so this crate's TLS stack stays unchanged.
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(|e| Error::other(e.to_string()))?;
         let builder = if self.verify {
